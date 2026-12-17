@@ -20,9 +20,12 @@ cells whose mask just shrank; processing a cell
   so bounds travel through empty cells instead of waiting for them to
   be filled.
 
-When propagation settles, search branches on the open cell with the
-fewest values left (MRV), trying values smallest first and copying the
-masks per branch. Puzzles are 4x4 to 8x8, up to 32 per batch.
+Rows and columns touched by a shrunken mask are then scanned for hidden
+singles: a value that fits in only one cell of its row or column is
+placed there, which feeds the queue again. When propagation settles,
+search branches on the open cell with the fewest values left (MRV),
+trying values smallest first and copying the masks per branch. Puzzles
+are 4x4 to 8x8, up to 32 per batch.
 
 ## How to run
 

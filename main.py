@@ -21,6 +21,7 @@ import os
 import sys
 
 _PEERS = {}
+_UNITS = {}
 
 
 def peers_for(n):
@@ -37,8 +38,18 @@ def peers_for(n):
     return peers
 
 
-def propagate(dom, queue, peers, less, greater):
-    """Shrink masks to a fixed point; False on contradiction."""
+def units_for(n):
+    units = _UNITS.get(n)
+    if units is None:
+        units = [tuple(r * n + c for c in range(n)) for r in range(n)]
+        units += [tuple(r * n + c for r in range(n)) for c in range(n)]
+        units = tuple(units)
+        _UNITS[n] = units
+    return units
+
+
+def propagate_queue(dom, queue, peers, less, greater, changed):
+    """Queue-driven shrinking; appends every shrunken cell to changed."""
     in_queue = bytearray(len(dom))
     for i in queue:
         in_queue[i] = 1
@@ -55,6 +66,7 @@ def propagate(dom, queue, peers, less, greater):
                     if not nd:
                         return False
                     dom[p] = nd
+                    changed.append(p)
                     if not in_queue[p]:
                         in_queue[p] = 1
                         queue.append(p)
@@ -70,6 +82,7 @@ def propagate(dom, queue, peers, less, greater):
                     if not nd:
                         return False
                     dom[b] = nd
+                    changed.append(b)
                     if not in_queue[b]:
                         in_queue[b] = 1
                         queue.append(b)
@@ -82,13 +95,66 @@ def propagate(dom, queue, peers, less, greater):
                     if not nd:
                         return False
                     dom[c] = nd
+                    changed.append(c)
                     if not in_queue[c]:
                         in_queue[c] = 1
                         queue.append(c)
     return True
 
 
-def search(dom, peers, less, greater):
+def propagate(dom, queue, peers, less, greater, units, n):
+    """Shrink masks to a fixed point; False on contradiction.
+
+    Alternates the work queue with hidden-single scans of just the rows
+    and columns a shrunken mask touches: a value that fits in one cell
+    of its row or column is placed there and feeds the queue again.
+    """
+    changed = list(queue)
+    if not propagate_queue(dom, queue, peers, less, greater, changed):
+        return False
+    while True:
+        dirty = set()
+        for i in changed:
+            dirty.add(i // n)
+            dirty.add(n + i % n)
+        assign = []
+        for u in dirty:
+            counts = [0] * (n + 1)
+            where = [-1] * (n + 1)
+            for i in units[u]:
+                d = dom[i]
+                while d:
+                    bit = d & -d
+                    d ^= bit
+                    v = bit.bit_length() - 1
+                    counts[v] += 1
+                    where[v] = i
+            for v in range(1, n + 1):
+                cv = counts[v]
+                if cv == 0:
+                    return False
+                if cv == 1:
+                    i = where[v]
+                    if dom[i] != (1 << v):
+                        assign.append((i, 1 << v))
+        if not assign:
+            return True
+        queue = []
+        changed = []
+        for i, bit in assign:
+            if not dom[i] & bit:
+                return False
+            if dom[i] != bit:
+                dom[i] = bit
+                queue.append(i)
+                changed.append(i)
+        if not queue:
+            return True
+        if not propagate_queue(dom, queue, peers, less, greater, changed):
+            return False
+
+
+def search(dom, peers, less, greater, units, n):
     best = -1
     best_count = 99
     best_mask = 0
@@ -108,8 +174,8 @@ def search(dom, peers, less, greater):
         mask ^= bit
         branch = dom[:]
         branch[best] = bit
-        if propagate(branch, [best], peers, less, greater):
-            solved = search(branch, peers, less, greater)
+        if propagate(branch, [best], peers, less, greater, units, n):
+            solved = search(branch, peers, less, greater, units, n)
             if solved is not None:
                 return solved
     return None
@@ -150,9 +216,10 @@ def solve_batch(nums):
                 seen[b] = 1
                 queue.append(b)
         peers = peers_for(n)
-        if not propagate(dom, queue, peers, less, greater):
+        units = units_for(n)
+        if not propagate(dom, queue, peers, less, greater, units, n):
             raise ValueError("puzzle has no solution")
-        solved = search(dom, peers, less, greater)
+        solved = search(dom, peers, less, greater, units, n)
         if solved is None:
             raise ValueError("puzzle has no solution")
         for r in range(n):
